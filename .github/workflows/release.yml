@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - soundboard
   workflow_dispatch:
 
 jobs:
@@ -35,7 +36,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: build-${{ github.run_id }}
-          name: ${{ steps.date.outputs.date }}
+          name: ${{ steps.date.outputs.date }} (${{ github.ref_name }})
           draft: false
           prerelease: false
           files: target/trollcord-1.0-SNAPSHOT.jar
@@ -82,6 +83,7 @@ jobs:
           tags: |
             type=raw,value=${{ needs.build-and-release.outputs.tag_name }}
             type=raw,value=latest
+            type=ref,event=branch
 
       - name: Build and Push Docker Image
         uses: docker/build-push-action@v7
