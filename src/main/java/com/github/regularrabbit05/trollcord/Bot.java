@@ -6,9 +6,10 @@ import net.dv8tion.jda.api.OnlineStatus;
 import net.dv8tion.jda.api.entities.*;
 import net.dv8tion.jda.api.entities.channel.concrete.VoiceChannel;
 import net.dv8tion.jda.api.entities.channel.unions.AudioChannelUnion;
+import net.dv8tion.jda.api.events.guild.voice.GuildVoiceUpdateEvent;
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
-import net.dv8tion.jda.api.managers.AudioManager;
+import net.dv8tion.jda.api.hooks.VoiceDispatchInterceptor;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.utils.cache.CacheFlag;
 import org.jetbrains.annotations.NotNull;
@@ -16,8 +17,10 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Comparator;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -60,6 +63,7 @@ public class Bot extends ListenerAdapter implements Runnable {
     private final int chance;
     private final String trigger, soundboardId;
     private final Random random;
+    private final Map<Long, Long> pending = new ConcurrentHashMap<>();
 
     public Bot(String token, String soundboardId, String activity, int chance, String trigger) throws IOException {
         this.trigger = trigger;
@@ -70,6 +74,7 @@ public class Bot extends ListenerAdapter implements Runnable {
                 .enableIntents(GatewayIntent.GUILD_EXPRESSIONS, GatewayIntent.GUILD_VOICE_STATES, GatewayIntent.GUILD_MESSAGES, GatewayIntent.MESSAGE_CONTENT).addEventListeners(this)
                 .disableCache(CacheFlag.MEMBER_OVERRIDES)
                 .enableCache(CacheFlag.SOUNDBOARD_SOUNDS)
+                .setVoiceDispatchInterceptor(new NoVoiceConnection())
                 .setActivity(Activity.customStatus(activity))
                 .setStatus(OnlineStatus.ONLINE)
                 .build();
@@ -108,6 +113,14 @@ public class Bot extends ListenerAdapter implements Runnable {
         }
     }
 
+    @Override
+    public void onGuildVoiceUpdate(@NotNull GuildVoiceUpdateEvent event) {
+        if (!event.getMember().equals(event.getGuild().getSelfMember())) return;
+        final AudioChannelUnion joined = event.getChannelJoined();
+        if (joined == null || !pending.remove(event.getGuild().getIdLong(), joined.getIdLong())) return;
+        play(joined.asVoiceChannel());
+    }
+
     private Optional<VoiceChannel> getPopulatedVoiceChannel(final Guild g) {
         return g.getVoiceChannels().stream()
                 .filter(vc -> !vc.getMembers().isEmpty())
@@ -118,23 +131,34 @@ public class Bot extends ListenerAdapter implements Runnable {
         if (vc == null) return;
         final SoundboardSound sbd = vc.getGuild().getSoundboardSoundById(soundboardId);
         if (sbd == null || !sbd.isAvailable()) return;
-        final AudioManager audioManager = vc.getGuild().getAudioManager();
-        if (audioManager.isConnected()) audioManager.closeAudioConnection();
-        audioManager.setConnectionListener(new net.dv8tion.jda.api.audio.hooks.ConnectionListener() {
-            @Override
-            public void onStatusChange(@NotNull net.dv8tion.jda.api.audio.hooks.ConnectionStatus status) {
-                if (status == net.dv8tion.jda.api.audio.hooks.ConnectionStatus.CONNECTED) {
-                    audioManager.setConnectionListener(null);
-                    sbd.sendTo(vc).queue(v -> scheduler.schedule(() -> {
-                        final AudioManager delayedManager = vc.getGuild().getAudioManager();
-                        final AudioChannelUnion connectedChannel = delayedManager.getConnectedChannel();
-                        if (connectedChannel != null && connectedChannel.getIdLong() == vc.getIdLong()) {
-                            delayedManager.closeAudioConnection();
-                        }
-                    }, 5, TimeUnit.SECONDS));
-                }
-            }
-        });
-        audioManager.openAudioConnection(vc);
+        if (isSelfIn(vc)) {
+            play(vc);
+            return;
+        }
+        pending.put(vc.getGuild().getIdLong(), vc.getIdLong());
+        jda.getDirectAudioController().connect(vc);
+    }
+
+    private void play(final VoiceChannel vc) {
+        scheduler.schedule(() -> {
+            if (isSelfIn(vc)) jda.getDirectAudioController().disconnect(vc.getGuild());
+        }, 5, TimeUnit.SECONDS);
+        final SoundboardSound sbd = vc.getGuild().getSoundboardSoundById(soundboardId);
+        if (sbd != null && sbd.isAvailable()) sbd.sendTo(vc).queue();
+    }
+
+    private boolean isSelfIn(final VoiceChannel vc) {
+        final GuildVoiceState state = vc.getGuild().getSelfMember().getVoiceState();
+        return state != null && state.getChannel() != null && state.getChannel().getIdLong() == vc.getIdLong();
+    }
+
+    private static final class NoVoiceConnection implements VoiceDispatchInterceptor {
+        @Override
+        public void onVoiceServerUpdate(@NotNull VoiceServerUpdate update) { }
+
+        @Override
+        public boolean onVoiceStateUpdate(@NotNull VoiceStateUpdate update) {
+            return true;
+        }
     }
 }
