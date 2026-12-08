@@ -24,6 +24,9 @@ jobs:
           java-version: '25'
           distribution: 'graalvm-community'
           cache: 'maven'
+          server-id: github
+          server-username: ${{ github.actor }}
+          server-password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build with Maven
         run: mvn clean package
