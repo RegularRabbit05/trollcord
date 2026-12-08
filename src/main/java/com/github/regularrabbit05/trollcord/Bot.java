@@ -1,12 +1,11 @@
 package com.github.regularrabbit05.trollcord;
 
-import club.minnced.discord.jdave.interop.JDaveSessionFactory;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.JDABuilder;
 import net.dv8tion.jda.api.OnlineStatus;
-import net.dv8tion.jda.api.audio.AudioModuleConfig;
 import net.dv8tion.jda.api.entities.*;
 import net.dv8tion.jda.api.entities.channel.concrete.VoiceChannel;
+import net.dv8tion.jda.api.entities.channel.unions.AudioChannelUnion;
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import net.dv8tion.jda.api.managers.AudioManager;
@@ -16,9 +15,6 @@ import org.jetbrains.annotations.NotNull;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.URI;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Optional;
 import java.util.Random;
@@ -29,14 +25,14 @@ import java.util.concurrent.TimeUnit;
 public class Bot extends ListenerAdapter implements Runnable {
     public static void main(String[] args) throws InterruptedException, IOException {
         final String token = System.getenv("BOT_TOKEN");
-        final String url = System.getenv("BOT_URL");
+        final String id = System.getenv("BOT_SOUNDBOARD_ID");
         final String activity = System.getenv("BOT_ACTIVITY") == null ? "" : System.getenv("BOT_ACTIVITY");
         final String chance = System.getenv("BOT_CHANCE") == null ? "100" : System.getenv("BOT_CHANCE");
         final String trigger = System.getenv("BOT_TRIGGER") == null || System.getenv("BOT_TRIGGER").isBlank()
                 ? null : System.getenv("BOT_TRIGGER");
 
-        if (token == null || url == null || token.isBlank() || url.isBlank() || chance.isBlank()) {
-            System.err.println("ENV: Bot token or bot url is empty");
+        if (token == null || id == null || token.isBlank() || id.isBlank() || chance.isBlank()) {
+            System.err.println("ENV: Bot token or bot soundboard id is empty");
             return;
         }
 
@@ -49,7 +45,7 @@ public class Bot extends ListenerAdapter implements Runnable {
             return;
         }
 
-        final Bot bot = new Bot(token, url, activity, chanceInt, trigger);
+        final Bot bot = new Bot(token, id, activity, chanceInt, trigger);
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             LoggerFactory.getLogger(Bot.class).info("Shutting down...");
@@ -61,23 +57,19 @@ public class Bot extends ListenerAdapter implements Runnable {
 
     private final JDA jda;
     private final ScheduledExecutorService scheduler;
-    private final byte[] file;
     private final int chance;
-    private final String trigger;
+    private final String trigger, soundboardId;
     private final Random random;
 
-    public Bot(String token, String url, String activity, int chance, String trigger) throws IOException {
-        try (InputStream in = URI.create(url).toURL().openStream()) {
-            this.file = in.readAllBytes();
-        }
-
+    public Bot(String token, String soundboardId, String activity, int chance, String trigger) throws IOException {
         this.trigger = trigger;
+        this.soundboardId = soundboardId;
         this.chance = chance;
         this.random = new Random();
         this.jda = JDABuilder.createDefault(token).enableCache(CacheFlag.VOICE_STATE)
-                .enableIntents(GatewayIntent.GUILD_VOICE_STATES, GatewayIntent.GUILD_MESSAGES, GatewayIntent.MESSAGE_CONTENT).addEventListeners(this)
+                .enableIntents(GatewayIntent.GUILD_EXPRESSIONS, GatewayIntent.GUILD_VOICE_STATES, GatewayIntent.GUILD_MESSAGES, GatewayIntent.MESSAGE_CONTENT).addEventListeners(this)
                 .disableCache(CacheFlag.MEMBER_OVERRIDES)
-                .setAudioModuleConfig(new AudioModuleConfig().withDaveSessionFactory(new JDaveSessionFactory()))
+                .enableCache(CacheFlag.SOUNDBOARD_SOUNDS)
                 .setActivity(Activity.customStatus(activity))
                 .setStatus(OnlineStatus.ONLINE)
                 .build();
@@ -124,18 +116,25 @@ public class Bot extends ListenerAdapter implements Runnable {
 
     private void doForChannel(final VoiceChannel vc) {
         if (vc == null) return;
+        final SoundboardSound sbd = vc.getGuild().getSoundboardSoundById(soundboardId);
+        if (sbd == null || !sbd.isAvailable()) return;
         final AudioManager audioManager = vc.getGuild().getAudioManager();
-        audioManager.closeAudioConnection();
-        audioManager.setSendingHandler(new StreamHandler(this::get20MsFile, audioManager::closeAudioConnection));
+        if (audioManager.isConnected()) audioManager.closeAudioConnection();
+        audioManager.setConnectionListener(new net.dv8tion.jda.api.audio.hooks.ConnectionListener() {
+            @Override
+            public void onStatusChange(@NotNull net.dv8tion.jda.api.audio.hooks.ConnectionStatus status) {
+                if (status == net.dv8tion.jda.api.audio.hooks.ConnectionStatus.CONNECTED) {
+                    audioManager.setConnectionListener(null);
+                    sbd.sendTo(vc).queue(v -> scheduler.schedule(() -> {
+                        final AudioManager delayedManager = vc.getGuild().getAudioManager();
+                        final AudioChannelUnion connectedChannel = delayedManager.getConnectedChannel();
+                        if (connectedChannel != null && connectedChannel.getIdLong() == vc.getIdLong()) {
+                            delayedManager.closeAudioConnection();
+                        }
+                    }, 5, TimeUnit.SECONDS));
+                }
+            }
+        });
         audioManager.openAudioConnection(vc);
-    }
-
-    private byte[] get20MsFile(Integer i) {
-        if (i >= file.length || i < 0) return null;
-        final int CHUNK_SIZE = 3840;
-        final int end = Math.min(file.length, i + CHUNK_SIZE);
-        byte[] chunk = Arrays.copyOfRange(file, i, end);
-        if (chunk.length < CHUNK_SIZE) chunk = Arrays.copyOf(file, CHUNK_SIZE);
-        return chunk;
     }
 }

@@ -13,6 +13,13 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
+    <repositories>
+        <repository>
+            <id>github</id>
+            <url>https://maven.pkg.github.com/RegularRabbit05/JDA</url>
+        </repository>
+    </repositories>
+
     <build>
         <plugins>
             <plugin>
@@ -82,42 +89,12 @@
         <dependency>
             <groupId>ch.qos.logback</groupId>
             <artifactId>logback-classic</artifactId>
-            <version>1.5.37</version>
+            <version>1.6.6</version>
         </dependency>
         <dependency>
             <groupId>net.dv8tion</groupId>
-            <artifactId>JDA</artifactId>
-            <version>6.5.0</version>
-        </dependency>
-        <dependency>
-            <groupId>club.minnced</groupId>
-            <artifactId>jdave-native-win-x86-64</artifactId>
-            <version>0.1.8</version>
-            <scope>compile</scope>
-        </dependency>
-        <dependency>
-            <groupId>club.minnced</groupId>
-            <artifactId>jdave-native-linux-x86-64</artifactId>
-            <version>0.1.8</version>
-            <scope>compile</scope>
-        </dependency>
-        <dependency>
-            <groupId>club.minnced</groupId>
-            <artifactId>jdave-native-linux-aarch64</artifactId>
-            <version>0.1.8</version>
-            <scope>compile</scope>
-        </dependency>
-        <dependency>
-            <groupId>club.minnced</groupId>
-            <artifactId>jdave-native-darwin</artifactId>
-            <version>0.1.8</version>
-            <scope>compile</scope>
-        </dependency>
-        <dependency>
-            <groupId>club.minnced</groupId>
-            <artifactId>jdave-api</artifactId>
-            <version>0.1.8</version>
-            <scope>compile</scope>
+            <artifactId>jda</artifactId>
+            <version>6.7.2-HOTFIX1</version>
         </dependency>
     </dependencies>
 </project>
